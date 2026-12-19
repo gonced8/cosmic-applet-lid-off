@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Lid Off
+Comment=Bloqueia a suspensão (tampa, sleep e idle) — estilo Caffeine
+Type=Application
+Exec=cosmic-applet-lid-off
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Applet;Caffeine;Lid;Sleep;Idle;
+Icon=dev.local.CosmicAppletLidOff.On-symbolic
+StartupNotify=true
+NoDisplay=true
+X-CosmicApplet=true
+X-HostWaylandDisplay=true
