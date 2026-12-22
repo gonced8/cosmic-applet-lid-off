@@ -8,12 +8,16 @@ While it is on, the applet asks `systemd-logind` for a **block** inhibitor on:
 - `sleep`: suspend and hibernate requests are refused
 - `idle`: no automatic suspend after a period of inactivity
 
+It also calls `Inhibit` on `org.freedesktop.ScreenSaver`, so `cosmic-idle` does not turn the screen off. COSMIC's screen blanking ignores logind inhibitors, so both are needed.
+
 | Icon | State |
 | --- | --- |
 | Full cup | Inhibitor active, the laptop stays awake |
 | Empty cup | Normal behaviour |
 
-The inhibitor is a file descriptor held by the applet process. Clicking again closes it. If the applet or the panel exits, the lock is released automatically, so no stray processes are left behind.
+Both inhibitors belong to the applet process. Clicking again releases them. If the applet or the panel exits, logind and `cosmic-idle` release them automatically, so no stray processes are left behind.
+
+The state is not saved: when the applet restarts (login, reboot, panel reload), it starts with the cup empty.
 
 ## Requirements
 
@@ -43,7 +47,7 @@ With the cup full you should see a `lid-off applet` entry with `sleep:idle:handl
 
 ## Equivalent shell alias
 
-The applet does the same as this alias, as a toggle:
+For lid, sleep and idle, the applet does the same as this alias, as a toggle. The alias does not stop the screen from turning off:
 
 ```bash
 alias lid-off='systemd-inhibit --what=handle-lid-switch:sleep:idle --mode=block --why="lid-suspend off" sleep infinity'

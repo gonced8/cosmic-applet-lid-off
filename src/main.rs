@@ -1,7 +1,10 @@
 // Applet COSMIC estilo "Caffeine": um clique no ícone bloqueia
-// a suspensão ao fechar a tampa, o sleep e o idle (via systemd-logind).
-// O bloqueio é um file descriptor guardado pelo próprio applet:
-// fechá-lo (outro clique, ou o applet terminar) liberta-o.
+// a suspensão ao fechar a tampa, o sleep e o idle (via systemd-logind)
+// e o desligar do ecrã (via org.freedesktop.ScreenSaver, que o
+// cosmic-idle respeita).
+// Os dois bloqueios pertencem ao processo do applet: outro clique
+// liberta-os, e se o applet terminar o logind e o cosmic-idle
+// libertam-nos sozinhos.
 
 use std::{os::fd::OwnedFd, sync::Arc};
 
@@ -31,7 +34,26 @@ trait Login1Manager {
     ) -> zbus::Result<zbus::zvariant::OwnedFd>;
 }
 
-async fn take_inhibitor() -> Result<Arc<OwnedFd>, String> {
+#[zbus::proxy(
+    interface = "org.freedesktop.ScreenSaver",
+    default_service = "org.freedesktop.ScreenSaver",
+    default_path = "/org/freedesktop/ScreenSaver"
+)]
+trait ScreenSaver {
+    fn inhibit(&self, application_name: &str, reason: &str) -> zbus::Result<u32>;
+    fn un_inhibit(&self, cookie: u32) -> zbus::Result<()>;
+}
+
+#[derive(Debug)]
+struct Inhibitor {
+    /// Bloqueio do logind: largar o fd liberta-o.
+    _logind: OwnedFd,
+    /// Ligação ao bus de sessão onde foi pedido o bloqueio do ecrã
+    /// (None se o serviço ScreenSaver não estiver disponível).
+    screensaver: Option<(zbus::Connection, u32)>,
+}
+
+async fn take_inhibitor() -> Result<Arc<Inhibitor>, String> {
     let conn = zbus::Connection::system().await.map_err(|e| e.to_string())?;
     let proxy = Login1ManagerProxy::new(&conn)
         .await
@@ -40,19 +62,52 @@ async fn take_inhibitor() -> Result<Arc<OwnedFd>, String> {
         .inhibit(WHAT, "lid-off applet", "lid-suspend off", "block")
         .await
         .map_err(|e| e.to_string())?;
-    Ok(Arc::new(fd.into()))
+
+    let screensaver = match take_screensaver().await {
+        Ok(s) => Some(s),
+        Err(err) => {
+            tracing::error!("falhou o Inhibit do ScreenSaver (o ecrã pode desligar-se): {err}");
+            None
+        }
+    };
+
+    Ok(Arc::new(Inhibitor {
+        _logind: fd.into(),
+        screensaver,
+    }))
+}
+
+async fn take_screensaver() -> zbus::Result<(zbus::Connection, u32)> {
+    let conn = zbus::Connection::session().await?;
+    let cookie = ScreenSaverProxy::new(&conn)
+        .await?
+        .inhibit("lid-off applet", "lid-suspend off")
+        .await?;
+    Ok((conn, cookie))
+}
+
+async fn release_inhibitor(inhibitor: Arc<Inhibitor>) {
+    if let Some((conn, cookie)) = &inhibitor.screensaver {
+        let result = async { ScreenSaverProxy::new(conn).await?.un_inhibit(*cookie).await }.await;
+        if let Err(err) = result {
+            tracing::error!("falhou o UnInhibit do ScreenSaver: {err}");
+        }
+    }
+    // Ao sair daqui o Arc é largado: o fd do logind fecha e a ligação
+    // de sessão termina.
 }
 
 struct Applet {
     core: Core,
-    inhibitor: Option<Arc<OwnedFd>>,
+    inhibitor: Option<Arc<Inhibitor>>,
     pending: bool,
 }
 
 #[derive(Clone, Debug)]
 enum Message {
     Toggle,
-    Inhibited(Result<Arc<OwnedFd>, String>),
+    Inhibited(Result<Arc<Inhibitor>, String>),
+    Released,
 }
 
 impl cosmic::Application for Applet {
@@ -83,9 +138,11 @@ impl cosmic::Application for Applet {
     fn update(&mut self, message: Message) -> app::Task<Message> {
         match message {
             Message::Toggle => {
-                if self.inhibitor.take().is_some() {
-                    // Largar o fd liberta o bloqueio.
+                if let Some(inhibitor) = self.inhibitor.take() {
                     tracing::info!("bloqueio desligado");
+                    return Task::perform(release_inhibitor(inhibitor), |_| {
+                        cosmic::Action::App(Message::Released)
+                    });
                 } else if !self.pending {
                     self.pending = true;
                     return Task::perform(take_inhibitor(), |r| {
@@ -93,6 +150,7 @@ impl cosmic::Application for Applet {
                     });
                 }
             }
+            Message::Released => {}
             Message::Inhibited(result) => {
                 self.pending = false;
                 match result {
