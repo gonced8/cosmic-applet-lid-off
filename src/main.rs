@@ -1,5 +1,5 @@
 // Applet COSMIC estilo "Caffeine": um clique no ícone bloqueia
-// a suspensão ao fechar a tampa, o sleep e o idle (via systemd-logind)
+// a suspensão ao fechar a tampa e por inatividade (via systemd-logind)
 // e o desligar do ecrã (via org.freedesktop.ScreenSaver, que o
 // cosmic-idle respeita).
 // Os dois bloqueios pertencem ao processo do applet: outro clique
@@ -17,7 +17,7 @@ use cosmic::{
 const ID: &str = "dev.local.CosmicAppletLidOff";
 const ICON_ON: &str = "dev.local.CosmicAppletLidOff.On-symbolic";
 const ICON_OFF: &str = "dev.local.CosmicAppletLidOff.Off-symbolic";
-const WHAT: &str = "handle-lid-switch:sleep:idle";
+const WHAT: &str = "handle-lid-switch:idle";
 
 #[zbus::proxy(
     interface = "org.freedesktop.login1.Manager",
